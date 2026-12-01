@@ -63,7 +63,23 @@ def _save_job(job_id, data):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, final_path)
+        # On Windows, os.replace() can transiently raise PermissionError
+        # ([WinError 5] Access is denied) if another thread has
+        # final_path open for reading at this exact instant (a
+        # concurrent _load_job call) -- not a real permissions problem,
+        # just a brief file-handle conflict that doesn't happen on
+        # POSIX. Retry briefly rather than failing the request.
+        last_err = None
+        for _attempt in range(20):
+            try:
+                os.replace(tmp_path, final_path)
+                last_err = None
+                break
+            except PermissionError as e:
+                last_err = e
+                time.sleep(0.05)
+        if last_err is not None:
+            raise last_err
     except Exception:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
