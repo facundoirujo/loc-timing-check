@@ -12,6 +12,9 @@
     flag threshold {{ job.threshold }}&times;
     {% if job.ext != '.rtf' %}<span class="muted">(round-trip RTF export is only available for .rtf uploads)</span>{% endif %}
   </p>
+  {% if job.caption_match_count %}
+    <p class="muted">{{ job.caption_match_count }} of {{ job.segments|length }} segments matched to source captions &mdash; those use the real spoken duration (marked <span class="badge-ai">captions</span> in the Ratio column) instead of an estimate.</p>
+  {% endif %}
 
   <div class="toolbar sticky-actions">
     <span>Quick locked-range select:</span>
@@ -51,7 +54,7 @@
       {% for seg in job.segments %}
       <tr id="row-{{ seg.id }}" data-id="{{ seg.id }}" data-locked="{{ 'true' if seg.locked else 'false' }}">
         <td>{{ seg.id }}</td>
-        <td class="source-cell" data-source="{{ seg.source }}">{{ seg.source }}</td>
+        <td class="source-cell" data-source="{{ seg.source }}" {% if seg.real_source_duration is not none %}data-real-duration="{{ seg.real_source_duration }}"{% endif %}>{{ seg.source }}</td>
         <td class="target-cell">
           <textarea class="target-edit" data-id="{{ seg.id }}" oninput="onTargetInput(this)">{{ seg.target }}</textarea>
           {% if seg.suggested %}<span class="badge-ai">AI suggestion</span>{% endif %}
@@ -66,7 +69,10 @@
         <td>
           <input type="number" class="lead-in-input" data-id="{{ seg.id }}" value="{{ seg.lead_in or 0 }}" min="0" step="0.5" style="width:4rem" title="Seconds the target audio starts after the source begins (e.g. the host starting to talk partway into a locked clip, UN-style). Tightens the available duration budget for this segment only." oninput="onLeadInInput(this)">
         </td>
-        <td><code class="ratio-value" id="ratio-{{ seg.id }}">{{ '%.2f'|format(seg._ratio) if seg._ratio is not none else '&mdash;' }}</code></td>
+        <td>
+          <code class="ratio-value" id="ratio-{{ seg.id }}">{{ '%.2f'|format(seg._ratio) if seg._ratio is not none else '&mdash;' }}</code>
+          <span class="badge-ai basis-tag" id="basis-{{ seg.id }}">{{ 'captions' if seg._source_basis == 'captions' else 'est.' }}</span>
+        </td>
         <td><div class="qa-note-wrap" id="qa-{{ seg.id }}">{% if seg.qa_note %}<div class="qa-note">{{ seg.qa_note }}</div>{% endif %}</div></td>
       </tr>
       {% endfor %}
@@ -104,8 +110,14 @@
       return rate ? units / rate : 0;
     }
 
-    function ratioFor(sourceText, targetText, leadIn) {
-      const srcDur = Math.max(duration(sourceText, SOURCE_PROFILE) - (leadIn || 0), 0.01);
+    function ratioFor(sourceText, targetText, leadIn, realDuration) {
+      // realDuration (from aligned captions) is ground truth for this
+      // segment's source -- use it instead of the syllable estimate
+      // whenever it's available.
+      const baseSrcDur = (realDuration !== null && realDuration !== undefined && !isNaN(realDuration))
+        ? realDuration
+        : duration(sourceText, SOURCE_PROFILE);
+      const srcDur = Math.max(baseSrcDur - (leadIn || 0), 0.01);
       const tgtDur = duration(targetText, TARGET_PROFILE);
       return srcDur ? tgtDur / srcDur : null;
     }
@@ -129,11 +141,13 @@
 
     function recompute(id) {
       const row = document.getElementById("row-" + id);
-      const sourceText = row.querySelector(".source-cell").dataset.source;
+      const sourceCell = row.querySelector(".source-cell");
+      const sourceText = sourceCell.dataset.source;
+      const realDuration = sourceCell.dataset.realDuration !== undefined ? parseFloat(sourceCell.dataset.realDuration) : null;
       const targetText = row.querySelector(".target-edit").value;
       const leadIn = parseFloat(row.querySelector(".lead-in-input").value) || 0;
       const locked = row.dataset.locked === "true";
-      const ratio = ratioFor(sourceText, targetText, leadIn);
+      const ratio = ratioFor(sourceText, targetText, leadIn, realDuration);
       applyRatioStyle(row, ratio, locked);
     }
 

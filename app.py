@@ -11,7 +11,7 @@ from flask import Flask, request, redirect, url_for, render_template, send_file,
 from parser_lib.bilingual_parser import parse_file_full, ParseError
 from parser_lib.duration import list_languages, compare_segment, LANG_PROFILES
 from parser_lib.rtf_table_parser import patch_cells
-from parser_lib import claude_helper, qa_rules
+from parser_lib import claude_helper, qa_rules, captions
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB uploads
@@ -70,8 +70,16 @@ def _save_job(job_id, data):
         raise
 
 
-def _effective_ratio(cmp, lead_in):
+def _timing_info(seg, target_lang):
     """
+    Returns {ratio, source_duration, target_duration, source_basis}.
+
+    source_basis is "captions" when the segment has a real duration
+    derived from an aligned VTT cue span (ground truth from the actual
+    video), or "estimate" when it falls back to the syllable-count
+    heuristic (e.g. no captions were uploaded, or this segment has no
+    spoken counterpart -- a title/metadata row).
+
     Some segments (e.g. a talking head that starts speaking a couple of
     seconds into a locked clip, "UN-style") don't get the full source
     duration as their budget -- the target audio has to start after the
@@ -80,10 +88,24 @@ def _effective_ratio(cmp, lead_in):
     that tighter window. lead_in is in seconds; 0 (the default) leaves
     the ratio unchanged.
     """
-    if cmp["ratio"] is None:
-        return None
-    src = max(cmp["source_duration"] - (lead_in or 0), 0.01)
-    return round(cmp["target_duration"] / src, 3)
+    cmp = compare_segment(seg["source"], "en", seg["target"], target_lang)
+    real_dur = seg.get("real_source_duration")
+    if real_dur is not None:
+        src_dur = real_dur
+        source_basis = "captions"
+    else:
+        src_dur = cmp["source_duration"]
+        source_basis = "estimate"
+
+    lead_in = seg.get("lead_in", 0.0) or 0
+    effective_src = max(src_dur - lead_in, 0.01)
+    ratio = round(cmp["target_duration"] / effective_src, 3) if effective_src else None
+    return {
+        "ratio": ratio,
+        "source_duration": round(src_dur, 2),
+        "target_duration": cmp["target_duration"],
+        "source_basis": source_basis,
+    }
 
 
 @app.route("/", methods=["GET"])
@@ -98,6 +120,7 @@ def upload():
     threshold = request.form.get("threshold", "1.10")
     rules_file = request.files.get("rules_file")
     rules_text = request.form.get("rules_text", "").strip()
+    captions_file = request.files.get("captions_file")
 
     if not file or file.filename == "":
         return render_template("upload.html", languages=list_languages(), error="Please choose a file.")
@@ -134,8 +157,24 @@ def upload():
         with open(_job_raw_path(job_id), "wb") as f:
             f.write(parsed["raw_bytes"])
 
+    caption_matches = {}
+    caption_match_count = 0
+    if captions_file and captions_file.filename:
+        raw = captions_file.read()
+        try:
+            vtt_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            vtt_text = raw.decode("latin1", errors="replace")
+        cues = captions.parse_vtt(vtt_text)
+        caption_matches = captions.align_segments_to_cues(parsed["segments"], cues)
+        caption_match_count = len(caption_matches)
+
     segments = []
     for seg in parsed["segments"]:
+        real_duration = None
+        if seg["id"] in caption_matches:
+            start, end = caption_matches[seg["id"]]
+            real_duration = round(end - start, 3)
         segments.append(
             {
                 "id": seg["id"],
@@ -146,6 +185,7 @@ def upload():
                 "locked": False,
                 "suggested": False,
                 "lead_in": 0.0,
+                "real_source_duration": real_duration,
             }
         )
 
@@ -163,6 +203,7 @@ def upload():
         "comment_col": parsed["comment_col"],
         "rules_text": rules_text,
         "qa_checked": False,
+        "caption_match_count": caption_match_count,
     }
     _save_job(job_id, job)
     return redirect(url_for("grid", job_id=job_id))
@@ -174,8 +215,9 @@ def grid(job_id):
     source_profile = LANG_PROFILES["en"]
     target_profile = LANG_PROFILES[job["target_lang"]]
     for seg in job["segments"]:
-        cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
-        seg["_ratio"] = _effective_ratio(cmp, seg.get("lead_in", 0.0))
+        info = _timing_info(seg, job["target_lang"])
+        seg["_ratio"] = info["ratio"]
+        seg["_source_basis"] = info["source_basis"]
     return render_template(
         "grid.html",
         job=job,
@@ -223,8 +265,7 @@ def suggest(job_id):
 
     source_lang_name = LANG_PROFILES["en"]["name"]
     target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
-    cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
-    ratio = _effective_ratio(cmp, seg.get("lead_in", 0.0))
+    ratio = _timing_info(seg, job["target_lang"])["ratio"]
     try:
         suggestions = claude_helper.suggest_alternatives(
             seg["source"], source_lang_name, seg["target"], target_lang_name, ratio, n=1
@@ -266,18 +307,18 @@ def export_csv(job_id):
     job = _load_job(job_id)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["ID", "Source", "Target", "Locked", "Lead-in (s)", "Ratio", "QA note"])
+    writer.writerow(["ID", "Source", "Target", "Locked", "Lead-in (s)", "Ratio", "Duration basis", "QA note"])
     for seg in job["segments"]:
-        cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
-        lead_in = seg.get("lead_in", 0.0)
+        info = _timing_info(seg, job["target_lang"])
         writer.writerow(
             [
                 seg["id"],
                 seg["source"],
                 seg["target"],
                 "yes" if seg["locked"] else "",
-                lead_in or "",
-                _effective_ratio(cmp, lead_in),
+                seg.get("lead_in", 0.0) or "",
+                info["ratio"],
+                info["source_basis"],
                 seg.get("qa_note", ""),
             ]
         )

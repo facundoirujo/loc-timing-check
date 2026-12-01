@@ -28,6 +28,13 @@
     <p class="muted">1.10 flags anything estimated to run &gt;10% longer than the source. Source language is assumed to be English.</p>
 
     <fieldset>
+      <legend>Source captions (optional)</legend>
+      <p class="muted">Upload the English .vtt captions for this video. Segments matched to caption cues use the <strong>real spoken duration</strong> from the video instead of an estimate &mdash; much more accurate for deciding what's actually over budget. Unmatched segments (e.g. title/metadata rows) just fall back to the estimate.</p>
+      <label for="captions_file">Upload captions file (.vtt)</label>
+      <input type="file" id="captions_file" name="captions_file" accept=".vtt">
+    </fieldset>
+
+    <fieldset>
       <legend>Project style guide / rules (optional)</legend>
       <p class="muted">Upload or paste the dubbing kit / character guide for this project (names, gender agreement, wordplay, punctuation conventions). Used to run a QA pass and write notes into the Comment column on export.</p>
       <label for="rules_file">Upload file (.html or .txt)</label>
