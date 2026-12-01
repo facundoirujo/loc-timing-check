@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Timing check results</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <h1>Step 3 — Results</h1>
+  <p class="subtitle">
+    {{ flagged_count }} of {{ job.segments|length }} segments flagged (locked segments estimated
+    &gt;{{ "%.0f"|format((job.threshold - 1) * 100) }}% longer than the source).
+    {% if not claude_available %}
+      <br><strong>Note:</strong> no ANTHROPIC_API_KEY configured on this server, so suggested
+      alternatives were not generated &mdash; flags are still accurate.
+    {% endif %}
+  </p>
+
+  <a href="{{ url_for('export_csv', job_id=job.job_id) }}"><button>Export CSV</button></a>
+  <a href="{{ url_for('review', job_id=job.job_id) }}"><button class="secondary" type="button">&larr; Adjust locked segments</button></a>
+
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Source (EN)</th><th>Target</th><th>Ratio</th><th>Flags</th><th>Suggested alternatives</th></tr>
+    </thead>
+    <tbody>
+      {% for r in job.results %}
+      <tr class="{{ 'flagged' if r.flagged else '' }} {{ 'locked-row' if r.locked and not r.flagged else '' }}">
+        <td>{{ r.id }}</td>
+        <td>{{ r.source }}</td>
+        <td>{{ r.target }}</td>
+        <td class="{{ 'ratio-bad' if r.ratio and r.ratio > job.threshold else 'ratio-ok' }}">
+          {{ "%.2f"|format(r.ratio) if r.ratio is not none else "—" }}
+        </td>
+        <td>
+          {% if r.locked %}<span class="tag tag-locked">locked</span>{% endif %}
+          {% if r.flagged %}<span class="tag tag-flagged">flagged</span>{% endif %}
+        </td>
+        <td>
+          {% for s in r.suggestions %}
+            <div class="suggestion">{{ s }}</div>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

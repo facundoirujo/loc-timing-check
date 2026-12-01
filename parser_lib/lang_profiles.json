@@ -1,0 +1,15 @@
+{
+  "en": {"name": "English", "vowels": "aeiouy", "speaking_rate": 4.0},
+  "pl": {"name": "Polish", "vowels": "aeiouyąęó", "speaking_rate": 4.0},
+  "de": {"name": "German", "vowels": "aeiouyäöü", "speaking_rate": 4.0},
+  "fr": {"name": "French", "vowels": "aeiouyàâäéèêëïîôöùûü", "speaking_rate": 4.0},
+  "es": {"name": "Spanish", "vowels": "aeiouyáéíóúü", "speaking_rate": 4.0},
+  "it": {"name": "Italian", "vowels": "aeiouyàèéìíîòóùú", "speaking_rate": 4.0},
+  "pt": {"name": "Portuguese", "vowels": "aeiouyàáâãéêíóôõú", "speaking_rate": 4.0},
+  "nl": {"name": "Dutch", "vowels": "aeiouyáéíóúäëïöü", "speaking_rate": 4.0},
+  "ru": {"name": "Russian", "vowels": "аоуиэыяюёе", "speaking_rate": 4.0},
+  "ja": {"name": "Japanese", "vowels": "aeiou", "speaking_rate": 4.0, "mode": "mora_romaji"},
+  "zh": {"name": "Chinese (Simplified)", "vowels": "", "speaking_rate": 2.8, "mode": "char_count"},
+  "ko": {"name": "Korean", "vowels": "", "speaking_rate": 2.8, "mode": "char_count"},
+  "ar": {"name": "Arabic", "vowels": "", "speaking_rate": 2.8, "mode": "char_count"}
+}

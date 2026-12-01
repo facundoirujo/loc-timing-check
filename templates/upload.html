@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Localization Timing Check</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <h1>Localization Timing Check</h1>
+  <p class="subtitle">Catch source/target duration mismatches before they turn into rushed-sounding dubs on locked video shots.</p>
+
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data">
+    <label for="bilingual_file">Bilingual export (memoQ .rtf or .docx)</label>
+    <input type="file" id="bilingual_file" name="bilingual_file" accept=".rtf,.docx" required>
+
+    <label for="target_lang">Target language</label>
+    <select id="target_lang" name="target_lang" required>
+      <option value="" disabled selected>Choose a language&hellip;</option>
+      {% for code, name in languages %}
+        {% if code != 'en' %}<option value="{{ code }}">{{ name }}</option>{% endif %}
+      {% endfor %}
+    </select>
+
+    <label for="threshold">Flag threshold (target/source duration ratio)</label>
+    <input type="number" id="threshold" name="threshold" value="1.10" step="0.01" min="1.0" max="3.0">
+    <p class="muted">1.10 flags anything estimated to run &gt;10% longer than the source. Source language is assumed to be English.</p>
+
+    <button type="submit">Upload &amp; continue</button>
+  </form>
+</body>
+</html>

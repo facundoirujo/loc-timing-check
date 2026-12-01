@@ -1,0 +1,71 @@
+"""
+Optional: asks Claude for shorter alternative translations of segments
+flagged as running too long for a locked (fixed-duration) video shot.
+
+If ANTHROPIC_API_KEY is not set, suggest_alternatives() returns an
+empty list for every segment and the rest of the app still works —
+flagging alone (no suggestions) is still useful on its own.
+"""
+import os
+import json
+
+_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
+_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+
+_client = None
+if _API_KEY:
+    import anthropic
+    _client = anthropic.Anthropic(api_key=_API_KEY)
+
+
+def is_available():
+    return _client is not None
+
+
+_PROMPT_TEMPLATE = """You are helping a localization team fix a dubbing/TTS timing problem.
+The source line below has to be dubbed into {target_lang_name}, but the existing
+translation runs noticeably longer to speak than the source, and the video clip
+it's dubbed over has a fixed duration (a locked talking-head shot), so the
+dub cannot simply run long.
+
+Source ({source_lang_name}): {source_text}
+Current translation ({target_lang_name}), estimated {ratio}x the speaking duration of the source: {target_text}
+
+Propose {n} alternative {target_lang_name} translations that:
+- preserve the meaning and register of the source as closely as possible
+- are noticeably shorter to speak (fewer syllables / more compact phrasing)
+- still sound natural and idiomatic, not telegraphic or robotic
+
+Respond with ONLY a JSON array of {n} strings (the alternative translations), no other text.
+"""
+
+
+def suggest_alternatives(source_text, source_lang_name, target_text, target_lang_name, ratio, n=3):
+    if not _client:
+        return []
+
+    prompt = _PROMPT_TEMPLATE.format(
+        source_lang_name=source_lang_name,
+        target_lang_name=target_lang_name,
+        source_text=source_text,
+        target_text=target_text,
+        ratio=ratio,
+        n=n,
+    )
+    try:
+        resp = _client.messages.create(
+            model=_MODEL,
+            max_tokens=1024,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = resp.content[0].text.strip()
+        # tolerate the model wrapping the array in a code fence
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            raw = raw.split("\n", 1)[1] if "\n" in raw else raw
+        alternatives = json.loads(raw)
+        if isinstance(alternatives, list):
+            return [str(a) for a in alternatives]
+        return []
+    except Exception as e:
+        return [f"(suggestion unavailable: {e})"]
