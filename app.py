@@ -1,4 +1,5 @@
 import csv
+import hmac
 import io
 import json
 import os
@@ -6,7 +7,7 @@ import tempfile
 import time
 import uuid
 
-from flask import Flask, request, redirect, url_for, render_template, send_file, abort, jsonify
+from flask import Flask, request, redirect, url_for, render_template, send_file, abort, jsonify, Response
 
 from parser_lib.bilingual_parser import parse_file_full, ParseError
 from parser_lib.duration import list_languages, compare_segment, LANG_PROFILES
@@ -18,6 +19,30 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB uploads
 
 JOBS_DIR = os.path.join(tempfile.gettempdir(), "loc_timing_check_jobs")
 os.makedirs(JOBS_DIR, exist_ok=True)
+
+# Shared-password gate for everyone using the deployed app (external
+# linguists included). Off by default (e.g. local dev via `python
+# app.py` without setting these) -- set APP_USERNAME/APP_PASSWORD as
+# env vars (on Render: dashboard env vars, left sync:false like the
+# Anthropic key) to require a login prompt for the whole app.
+APP_USERNAME = os.environ.get("APP_USERNAME", "")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+
+@app.before_request
+def _require_auth():
+    if not APP_PASSWORD:
+        return  # no password configured -- auth disabled
+    auth = request.authorization
+    if not auth or not (
+        hmac.compare_digest(auth.username or "", APP_USERNAME)
+        and hmac.compare_digest(auth.password or "", APP_PASSWORD)
+    ):
+        return Response(
+            "Authentication required.",
+            401,
+            {"WWW-Authenticate": 'Basic realm="Localization Timing Check"'},
+        )
 
 
 def _safe_id(job_id):

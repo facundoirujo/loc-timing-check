@@ -10,3 +10,7 @@ services:
         sync: false
       - key: ANTHROPIC_MODEL
         value: claude-sonnet-5-5
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false

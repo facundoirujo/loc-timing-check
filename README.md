@@ -112,6 +112,14 @@ no system packages needed. Set `ANTHROPIC_API_KEY` in the Render
 dashboard (left as `sync: false` in the blueprint so it's not
 committed to the repo).
 
+**Access control:** there's no per-user login, just a single shared
+password for everyone using the app (external linguists included).
+Set `APP_USERNAME` and `APP_PASSWORD` in the Render dashboard (also
+`sync: false`) and the whole app requires that login via a standard
+browser password prompt (HTTP Basic Auth) — no code changes needed.
+Leave them unset for local dev (`python app.py`) and the app behaves
+exactly as before, with no login prompt at all.
+
 ## Project layout
 
 ```
