@@ -42,6 +42,7 @@
         <th>Source (EN)</th>
         <th>Target ({{ target_profile.name }})</th>
         <th>Locked?</th>
+        <th>Lead-in (s)</th>
         <th>Ratio</th>
         <th>QA note</th>
       </tr>
@@ -61,6 +62,9 @@
         </td>
         <td style="text-align:center">
           <input type="checkbox" class="locked-box" data-id="{{ seg.id }}" {% if seg.locked %}checked{% endif %} onchange="onLockedChange(this)">
+        </td>
+        <td>
+          <input type="number" class="lead-in-input" data-id="{{ seg.id }}" value="{{ seg.lead_in or 0 }}" min="0" step="0.5" style="width:4rem" title="Seconds the target audio starts after the source begins (e.g. the host starting to talk partway into a locked clip, UN-style). Tightens the available duration budget for this segment only." oninput="onLeadInInput(this)">
         </td>
         <td><code class="ratio-value" id="ratio-{{ seg.id }}">{{ '%.2f'|format(seg._ratio) if seg._ratio is not none else '&mdash;' }}</code></td>
         <td><div class="qa-note-wrap" id="qa-{{ seg.id }}">{% if seg.qa_note %}<div class="qa-note">{{ seg.qa_note }}</div>{% endif %}</div></td>
@@ -100,8 +104,8 @@
       return rate ? units / rate : 0;
     }
 
-    function ratioFor(sourceText, targetText) {
-      const srcDur = duration(sourceText, SOURCE_PROFILE);
+    function ratioFor(sourceText, targetText, leadIn) {
+      const srcDur = Math.max(duration(sourceText, SOURCE_PROFILE) - (leadIn || 0), 0.01);
       const tgtDur = duration(targetText, TARGET_PROFILE);
       return srcDur ? tgtDur / srcDur : null;
     }
@@ -127,8 +131,9 @@
       const row = document.getElementById("row-" + id);
       const sourceText = row.querySelector(".source-cell").dataset.source;
       const targetText = row.querySelector(".target-edit").value;
+      const leadIn = parseFloat(row.querySelector(".lead-in-input").value) || 0;
       const locked = row.dataset.locked === "true";
-      const ratio = ratioFor(sourceText, targetText);
+      const ratio = ratioFor(sourceText, targetText, leadIn);
       applyRatioStyle(row, ratio, locked);
     }
 
@@ -143,6 +148,14 @@
       stateEl.textContent = "editing...";
       clearTimeout(saveTimers[id]);
       saveTimers[id] = setTimeout(() => saveSegment(id, { target: el.value }, stateEl), 600);
+    }
+
+    function onLeadInInput(el) {
+      const id = el.dataset.id;
+      recompute(id);
+      const stateEl = document.getElementById("save-state-" + id);
+      clearTimeout(saveTimers["leadin-" + id]);
+      saveTimers["leadin-" + id] = setTimeout(() => saveSegment(id, { lead_in: el.value }, stateEl), 600);
     }
 
     function onLockedChange(el) {

@@ -44,6 +44,22 @@ def _save_job(job_id, data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+def _effective_ratio(cmp, lead_in):
+    """
+    Some segments (e.g. a talking head that starts speaking a couple of
+    seconds into a locked clip, "UN-style") don't get the full source
+    duration as their budget -- the target audio has to start after the
+    lead-in and still finish within the same clip. Subtracting lead_in
+    from the available source duration before taking the ratio reflects
+    that tighter window. lead_in is in seconds; 0 (the default) leaves
+    the ratio unchanged.
+    """
+    if cmp["ratio"] is None:
+        return None
+    src = max(cmp["source_duration"] - (lead_in or 0), 0.01)
+    return round(cmp["target_duration"] / src, 3)
+
+
 @app.route("/", methods=["GET"])
 def upload_form():
     return render_template("upload.html", languages=list_languages())
@@ -103,6 +119,7 @@ def upload():
                 "comment": seg["comment"],
                 "locked": False,
                 "suggested": False,
+                "lead_in": 0.0,
             }
         )
 
@@ -131,7 +148,8 @@ def grid(job_id):
     source_profile = LANG_PROFILES["en"]
     target_profile = LANG_PROFILES[job["target_lang"]]
     for seg in job["segments"]:
-        seg["_ratio"] = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])["ratio"]
+        cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
+        seg["_ratio"] = _effective_ratio(cmp, seg.get("lead_in", 0.0))
     return render_template(
         "grid.html",
         job=job,
@@ -153,6 +171,11 @@ def save_segment(job_id):
                 seg["target"] = data["target"]
             if "locked" in data:
                 seg["locked"] = bool(data["locked"])
+            if "lead_in" in data:
+                try:
+                    seg["lead_in"] = max(float(data["lead_in"]), 0.0)
+                except (TypeError, ValueError):
+                    pass
             break
     else:
         abort(404)
@@ -175,9 +198,10 @@ def suggest(job_id):
     source_lang_name = LANG_PROFILES["en"]["name"]
     target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
     cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
+    ratio = _effective_ratio(cmp, seg.get("lead_in", 0.0))
     try:
         suggestions = claude_helper.suggest_alternatives(
-            seg["source"], source_lang_name, seg["target"], target_lang_name, cmp["ratio"], n=1
+            seg["source"], source_lang_name, seg["target"], target_lang_name, ratio, n=1
         )
     except claude_helper.SuggestionError as e:
         # Important: do NOT touch seg["target"] or save the job here -- a
@@ -216,16 +240,18 @@ def export_csv(job_id):
     job = _load_job(job_id)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["ID", "Source", "Target", "Locked", "Ratio", "QA note"])
+    writer.writerow(["ID", "Source", "Target", "Locked", "Lead-in (s)", "Ratio", "QA note"])
     for seg in job["segments"]:
         cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
+        lead_in = seg.get("lead_in", 0.0)
         writer.writerow(
             [
                 seg["id"],
                 seg["source"],
                 seg["target"],
                 "yes" if seg["locked"] else "",
-                cmp["ratio"],
+                lead_in or "",
+                _effective_ratio(cmp, lead_in),
                 seg.get("qa_note", ""),
             ]
         )
