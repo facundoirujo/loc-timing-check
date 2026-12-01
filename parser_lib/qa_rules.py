@@ -81,7 +81,11 @@ def _call_batch(batch, rules_text, target_lang_name):
         max_tokens=2048,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw = resp.content[0].text.strip()
+    # Don't assume content[0] is text -- find the first actual text block.
+    text_block = next((b for b in resp.content if getattr(b, "type", None) == "text"), None)
+    if text_block is None:
+        return {}
+    raw = text_block.text.strip()
     if raw.startswith("```"):
         raw = raw.strip("`")
         raw = raw.split("\n", 1)[1] if "\n" in raw else raw

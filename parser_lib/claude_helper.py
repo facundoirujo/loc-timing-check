@@ -63,7 +63,15 @@ def suggest_alternatives(source_text, source_lang_name, target_text, target_lang
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
-        raw = resp.content[0].text.strip()
+        # Don't assume content[0] is text -- a response can lead with a
+        # thinking block or other non-text content depending on model/
+        # settings. Find the first actual text block instead.
+        text_block = next((b for b in resp.content if getattr(b, "type", None) == "text"), None)
+        if text_block is None:
+            raise SuggestionError(
+                f"Claude's response had no text content (stop_reason={resp.stop_reason!r})."
+            )
+        raw = text_block.text.strip()
         # tolerate the model wrapping the array in a code fence
         if raw.startswith("```"):
             raw = raw.strip("`")

@@ -327,4 +327,7 @@ def export_rtf(job_id):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)
+    # threaded=True so a slow in-flight Claude call (AI suggestion / QA
+    # check) doesn't block other requests (e.g. autosave on a different
+    # row) behind it in the dev server's request queue.
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True, threaded=True)
