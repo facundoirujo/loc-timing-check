@@ -14,16 +14,29 @@ re-stretch.
 
 ## How it works
 
-1. **Upload** the memoQ bilingual export and pick the target language.
-2. **Mark locked segments** — tick (or range-select) the rows that are
-   dubbed over fixed-duration footage (e.g. a talking head). Leave
-   voiceover/B-roll rows unticked; those have slack and don't need
-   flagging.
-3. **Review results** — every locked segment estimated to run longer
-   than your threshold (default: 10%) is flagged. If `ANTHROPIC_API_KEY`
-   is set, flagged segments also get 2–3 AI-suggested shorter
-   alternatives to hand to the translator.
-4. **Export** the review table as CSV.
+1. **Upload** the memoQ bilingual export, pick the target language, and
+   optionally attach the project's style guide / dubbing kit (character
+   names, gender agreement, wordplay, punctuation conventions) — upload
+   a file or paste it in.
+2. **Work in one live grid.** Every segment is shown with its live
+   target/source duration ratio, recalculated client-side as you type —
+   no page reloads. Tick "Locked?" for segments dubbed over
+   fixed-duration footage (e.g. a talking head); unlocked (voiceover/
+   B-roll) rows have slack and aren't flagged even if their ratio is high.
+   A locked row over your threshold (default 10%) turns red.
+3. **Edit or ask for a shorter version.** Edit any target directly, or
+   click "Suggest shorter" on a flagged row to have Claude propose a
+   transcreated alternative sized to the source's syllable budget —
+   pre-filled into the box, still yours to adjust.
+4. **Run a QA check** (if a style guide was provided) to flag character-
+   name/gender/wordplay/punctuation issues against the project's own
+   rules; notes show up per-row and get written into the memoQ Comment
+   column on export.
+5. **Export**: "Download modified RTF" produces the *same* memoQ
+   bilingual export file with only your edited Target cells and the new
+   Comment notes changed — everything else (table structure, segment
+   IDs, formatting) is byte-identical to the original, so it reimports
+   into memoQ cleanly. CSV export is also available.
 
 ## Important limitations (read before trusting the numbers)
 
@@ -42,6 +55,18 @@ re-stretch.
 - Logographic-script languages (Chinese, Japanese kanji, Korean) use a
   cruder character-count fallback — treat those ratios as rougher
   still.
+- **Round-trip RTF export only replaces Target and Comment cell text.**
+  Any formatting that lived *inside* the old Target cell's text (e.g.
+  mid-sentence font-fallback runs) is dropped along with the old text,
+  since it described the old translation, not the new one. Everything
+  outside those two columns — table structure, segment IDs, other
+  cells — is untouched. This is currently only supported for `.rtf`
+  uploads; `.docx` uploads can still be reviewed/edited in the grid and
+  exported as CSV, just not re-exported as a modified document.
+- The QA check is only as good as the style guide text you give it —
+  it has no knowledge of a project's characters/rules beyond what's in
+  that upload, and like any LLM-based check it can miss issues or flag
+  false positives. Treat its notes as a first pass, not a final review.
 
 ## Running locally
 
@@ -70,13 +95,17 @@ committed to the repo).
 ## Project layout
 
 ```
-app.py                      Flask routes (upload → review → analyze → results)
+app.py                      Flask routes (upload → one live grid → export)
 parser_lib/
-  bilingual_parser.py       Parses memoQ .rtf/.docx bilingual exports into segments
+  bilingual_parser.py       Parses memoQ .rtf/.docx bilingual exports into segments;
+                            parse_file_full() also returns raw bytes + byte spans for round-trip export
+  rtf_table_parser.py       Dependency-free RTF table reader/writer. parse_rtf_table_with_spans()
+                            tracks per-cell byte offsets; patch_cells() does the surgical rewrite.
   duration.py               Syllable-based duration estimate + per-language profiles
   lang_profiles.json        Per-language vowel sets & speaking-rate constants (placeholders — calibrate over time)
   claude_helper.py          Optional Claude API call for shortened-translation suggestions
-templates/                  upload.html, review.html, results.html
+  qa_rules.py               Optional Claude-based QA pass against an uploaded project style guide
+templates/                  upload.html, grid.html
 static/style.css
 ```
 
