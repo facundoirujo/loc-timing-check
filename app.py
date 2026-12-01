@@ -175,11 +175,14 @@ def suggest(job_id):
     source_lang_name = LANG_PROFILES["en"]["name"]
     target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
     cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
-    suggestions = claude_helper.suggest_alternatives(
-        seg["source"], source_lang_name, seg["target"], target_lang_name, cmp["ratio"], n=1
-    )
-    if not suggestions:
-        return jsonify({"error": "No suggestion was returned."}), 500
+    try:
+        suggestions = claude_helper.suggest_alternatives(
+            seg["source"], source_lang_name, seg["target"], target_lang_name, cmp["ratio"], n=1
+        )
+    except claude_helper.SuggestionError as e:
+        # Important: do NOT touch seg["target"] or save the job here -- a
+        # failed call must never overwrite the translator's existing text.
+        return jsonify({"error": f"Suggestion request failed: {e}"}), 502
 
     seg["target"] = suggestions[0]
     seg["suggested"] = True

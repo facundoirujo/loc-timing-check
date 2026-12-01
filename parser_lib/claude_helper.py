@@ -22,6 +22,11 @@ def is_available():
     return _client is not None
 
 
+class SuggestionError(Exception):
+    """Raised when the Claude API call fails -- never silently turned into a fake suggestion."""
+    pass
+
+
 _PROMPT_TEMPLATE = """You are helping a localization team fix a dubbing/TTS timing problem.
 The source line below has to be dubbed into {target_lang_name}, but the existing
 translation runs noticeably longer to speak than the source, and the video clip
@@ -64,8 +69,12 @@ def suggest_alternatives(source_text, source_lang_name, target_text, target_lang
             raw = raw.strip("`")
             raw = raw.split("\n", 1)[1] if "\n" in raw else raw
         alternatives = json.loads(raw)
-        if isinstance(alternatives, list):
+        if isinstance(alternatives, list) and alternatives:
             return [str(a) for a in alternatives]
-        return []
+        raise SuggestionError("Claude returned an empty or unparseable response.")
+    except SuggestionError:
+        raise
     except Exception as e:
-        return [f"(suggestion unavailable: {e})"]
+        # Never return the raw error as if it were a usable translation --
+        # that would get written straight into the Target cell and saved.
+        raise SuggestionError(str(e)) from e
