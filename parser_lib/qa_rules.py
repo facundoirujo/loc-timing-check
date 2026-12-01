@@ -15,7 +15,7 @@ import os
 import re
 
 _API_KEY = os.environ.get("ANTHROPIC_API_KEY")
-_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 
 _client = None
 if _API_KEY:
