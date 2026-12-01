@@ -47,23 +47,25 @@ re-stretch.
 
 ```bash
 pip install -r requirements.txt
-# pandoc is required for .rtf parsing (not needed for .docx uploads)
-# macOS: brew install pandoc | Debian/Ubuntu: apt-get install pandoc
 export ANTHROPIC_API_KEY=sk-...   # optional — enables AI-suggested alternatives
 python app.py
 # -> http://localhost:5000
 ```
 
+No system dependencies required — `.rtf` parsing is done with a small
+dependency-free reader (`parser_lib/rtf_table_parser.py`), not by
+shelling out to pandoc. (An earlier version did use pandoc; it was
+dropped after finding that different pandoc versions split long RTF
+tables differently, which silently truncated the parsed segment list
+on at least one machine. Reading the RTF directly removes that
+version-fragility entirely.)
+
 ## Deploying to Render.com
 
-`render.yaml` is included (Blueprint deploy). It installs `pandoc` at
-build time since RTF parsing depends on it. Set `ANTHROPIC_API_KEY` in
-the Render dashboard (left as `sync: false` in the blueprint so it's
-not committed to the repo).
-
-If your Render plan/environment doesn't allow `apt-get` in the build
-command, switch to a Docker-based service instead and install `pandoc`
-in the Dockerfile (`apt-get install -y pandoc`) — ask and I'll add one.
+`render.yaml` is included (Blueprint deploy) — plain `pip install`,
+no system packages needed. Set `ANTHROPIC_API_KEY` in the Render
+dashboard (left as `sync: false` in the blueprint so it's not
+committed to the repo).
 
 ## Project layout
 

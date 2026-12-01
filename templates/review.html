@@ -12,6 +12,7 @@
     can't be stretched to match the translation. Leave voiceover/B-roll segments unticked &mdash;
     those have slack and don't need flagging.
   </p>
+  <p class="muted"><strong>Parsed {{ job.segments|length }} segments</strong> from the uploaded file.</p>
 
   <form action="{{ url_for('review_submit', job_id=job.job_id) }}" method="post">
     <div class="toolbar">
