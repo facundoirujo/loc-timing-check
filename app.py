@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import uuid
 
 from flask import Flask, request, redirect, url_for, render_template, send_file, abort, jsonify
@@ -35,13 +36,38 @@ def _load_job(job_id):
     path = _job_json_path(job_id)
     if not os.path.exists(path):
         abort(404)
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    # _save_job() now writes atomically, so this shouldn't race -- but
+    # keep one short retry as a safety net against any leftover/odd
+    # filesystem behavior rather than hard-failing the request.
+    for attempt in range(2):
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            if attempt == 0:
+                time.sleep(0.05)
+                continue
+            raise
 
 
 def _save_job(job_id, data):
-    with open(_job_json_path(job_id), "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    # Write atomically: a reader (another request's _load_job, running
+    # concurrently) must never be able to observe a half-written or
+    # truncated file. Write to a temp file in the same directory, then
+    # rename over the real path -- os.replace() is atomic on both
+    # Windows and POSIX, so a concurrent read always sees either the
+    # old complete file or the new one, never a partial/empty one.
+    final_path = _job_json_path(job_id)
+    fd, tmp_path = tempfile.mkstemp(dir=JOBS_DIR, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, final_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
 
 
 def _effective_ratio(cmp, lead_in):
