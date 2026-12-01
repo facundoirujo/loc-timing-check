@@ -15,7 +15,8 @@ re-stretch.
 ## How it works
 
 1. **Upload** the memoQ bilingual export, pick the target language, and
-   optionally attach the project's style guide / dubbing kit (character
+   optionally attach: the English `.vtt` captions for the video (see
+   below) and/or the project's style guide / dubbing kit (character
    names, gender agreement, wordplay, punctuation conventions) — upload
    a file or paste it in.
 2. **Work in one live grid.** Every segment is shown with its live
@@ -38,14 +39,33 @@ re-stretch.
    IDs, formatting) is byte-identical to the original, so it reimports
    into memoQ cleanly. CSV export is also available.
 
+## Source captions (`.vtt`)
+
+If you have the English captions for the video, upload them alongside
+the bilingual export. `parser_lib/captions.py` aligns caption cues
+against segments by text similarity and, for every segment it can
+match, uses the **real spoken duration** (end − start of the matched
+cue span) as the source side of the ratio instead of the syllable
+estimate — this can differ from the estimate by several seconds on an
+individual segment, which matters on a tool whose whole point is
+catching duration overruns. Segments with no spoken counterpart (a
+title/metadata row, say) are simply left on the estimate — expected,
+not an error. The grid marks each row "captions" or "est." so you can
+see which basis it's using. This only improves the *source* side —
+the target/dubbed language still has no recorded audio to measure, so
+it stays syllable-estimated until you have real target-language audio
++ captions too.
+
 ## Important limitations (read before trusting the numbers)
 
 - Duration is estimated from **syllable counts** using a simple
   vowel-group heuristic per language (`parser_lib/duration.py`), not
-  from real speech or TTS output. Treat the ratio between source and
-  target as directional, not as literal seconds, until the per-language
-  `speaking_rate` values in `parser_lib/lang_profiles.json` are
-  calibrated against your own recorded audio.
+  from real speech or TTS output, **except where source captions let a
+  segment use its real spoken duration instead (see above)**. Treat
+  any estimate-based ratio as directional, not as literal seconds,
+  until the per-language `speaking_rate` values in
+  `parser_lib/lang_profiles.json` are calibrated against your own
+  recorded audio.
 - "Locked" vs. "flexible" is manual (you tick the rows) in this
   version. If you already produce an OST Excel with per-shot
   timestamps for Azure TTS sync, that's the natural next input to add
@@ -105,6 +125,7 @@ parser_lib/
   lang_profiles.json        Per-language vowel sets & speaking-rate constants (placeholders — calibrate over time)
   claude_helper.py          Optional Claude API call for shortened-translation suggestions
   qa_rules.py               Optional Claude-based QA pass against an uploaded project style guide
+  captions.py               Aligns an optional source .vtt against segments for real spoken duration
 templates/                  upload.html, grid.html
 static/style.css
 ```
@@ -112,5 +133,6 @@ static/style.css
 ## Extending later (not in v1, on purpose)
 
 - Per-shot real timestamps (OST Excel) instead of manual locked/flexible marking.
+- Target-language captions/audio, to replace the estimate on the target side too (source side is covered — see above).
 - Calibrating `speaking_rate` per language from real recorded audio durations.
 - Persisting job history (currently flat JSON files in a temp dir — fine for single-session use, not for a shared team history).
