@@ -8,6 +8,8 @@ flagging alone (no suggestions) is still useful on its own.
 """
 import os
 import json
+import sys
+import traceback
 
 _API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 _MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
@@ -85,4 +87,8 @@ def suggest_alternatives(source_text, source_lang_name, target_text, target_lang
     except Exception as e:
         # Never return the raw error as if it were a usable translation --
         # that would get written straight into the Target cell and saved.
+        # Print the full traceback to stdout so it shows up in the Render
+        # logs -- the UI only ever sees str(e), which is too short to debug.
+        print("suggest_alternatives failed:", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
         raise SuggestionError(str(e)) from e

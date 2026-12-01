@@ -13,6 +13,8 @@ import html
 import json
 import os
 import re
+import sys
+import traceback
 
 _API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 _MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
@@ -116,5 +118,7 @@ def check_segments(segments, rules_text, target_lang_name):
         try:
             notes.update(_call_batch(batch, rules_text, target_lang_name))
         except Exception:
+            print("qa_rules._call_batch failed:", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
             continue
     return notes
