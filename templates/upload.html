@@ -27,6 +27,15 @@
     <input type="number" id="threshold" name="threshold" value="1.10" step="0.01" min="1.0" max="3.0">
     <p class="muted">1.10 flags anything estimated to run &gt;10% longer than the source. Source language is assumed to be English.</p>
 
+    <fieldset>
+      <legend>Project style guide / rules (optional)</legend>
+      <p class="muted">Upload or paste the dubbing kit / character guide for this project (names, gender agreement, wordplay, punctuation conventions). Used to run a QA pass and write notes into the Comment column on export.</p>
+      <label for="rules_file">Upload file (.html or .txt)</label>
+      <input type="file" id="rules_file" name="rules_file" accept=".html,.htm,.txt">
+      <label for="rules_text">...or paste rules text here</label>
+      <textarea id="rules_text" name="rules_text" rows="6" placeholder="Character names, gender, do-not-translate terms, wordplay, punctuation rules..."></textarea>
+    </fieldset>
+
     <button type="submit">Upload &amp; continue</button>
   </form>
 </body>

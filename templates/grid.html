@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Localization Timing Check &mdash; {{ job.filename }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <h1>Localization Timing Check</h1>
+  <p class="subtitle">
+    {{ job.segments|length }} segments &middot; English &rarr; {{ target_profile.name }} &middot;
+    flag threshold {{ job.threshold }}&times;
+    {% if job.ext != '.rtf' %}<span class="muted">(round-trip RTF export is only available for .rtf uploads)</span>{% endif %}
+  </p>
+
+  <div class="toolbar sticky-actions">
+    <span>Quick locked-range select:</span>
+    <input type="text" id="range-from" placeholder="from ID">
+    <input type="text" id="range-to" placeholder="to ID">
+    <button type="button" class="btn-small" onclick="setRangeLocked(true)">Mark locked</button>
+    <button type="button" class="btn-small secondary" onclick="setRangeLocked(false)">Clear</button>
+    <span style="flex:1"></span>
+    {% if has_rules %}
+      <button type="button" id="qa-check-btn" onclick="runQaCheck()">Run QA check</button>
+    {% else %}
+      <span class="muted">No project style guide uploaded &mdash; QA check unavailable</span>
+    {% endif %}
+    {% if job.ext == '.rtf' %}
+      <a href="{{ url_for('export_rtf', job_id=job.job_id) }}"><button type="button">Download modified RTF</button></a>
+    {% endif %}
+    <a href="{{ url_for('export_csv', job_id=job.job_id) }}"><button type="button" class="secondary">Export CSV</button></a>
+  </div>
+
+  {% if not claude_available %}
+    <p class="muted">ANTHROPIC_API_KEY is not configured on this server &mdash; AI suggestions and QA checks are disabled, but editing and timing feedback work as normal.</p>
+  {% endif %}
+
+  <table id="grid-table">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Source (EN)</th>
+        <th>Target ({{ target_profile.name }})</th>
+        <th>Locked?</th>
+        <th>Ratio</th>
+        <th>QA note</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for seg in job.segments %}
+      <tr id="row-{{ seg.id }}" data-id="{{ seg.id }}" data-locked="{{ 'true' if seg.locked else 'false' }}">
+        <td>{{ seg.id }}</td>
+        <td class="source-cell" data-source="{{ seg.source }}">{{ seg.source }}</td>
+        <td class="target-cell">
+          <textarea class="target-edit" data-id="{{ seg.id }}" oninput="onTargetInput(this)">{{ seg.target }}</textarea>
+          {% if seg.suggested %}<span class="badge-ai">AI suggestion</span>{% endif %}
+          {% if claude_available %}
+            <br><button type="button" class="btn-small secondary" onclick="suggestShorter('{{ seg.id }}')">Suggest shorter</button>
+          {% endif %}
+          <span class="save-state" id="save-state-{{ seg.id }}"></span>
+        </td>
+        <td style="text-align:center">
+          <input type="checkbox" class="locked-box" data-id="{{ seg.id }}" {% if seg.locked %}checked{% endif %} onchange="onLockedChange(this)">
+        </td>
+        <td><code class="ratio-value" id="ratio-{{ seg.id }}">{{ '%.2f'|format(seg._ratio) if seg._ratio is not none else '&mdash;' }}</code></td>
+        <td><div class="qa-note-wrap" id="qa-{{ seg.id }}">{% if seg.qa_note %}<div class="qa-note">{{ seg.qa_note }}</div>{% endif %}</div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <script>
+    const SOURCE_PROFILE = {{ source_profile|tojson }};
+    const TARGET_PROFILE = {{ target_profile|tojson }};
+    const THRESHOLD = {{ job.threshold }};
+    const JOB_ID = {{ job.job_id|tojson }};
+
+    function wordTokens(text) {
+      return text.match(/[\p{L}]+/gu) || [];
+    }
+
+    function countUnits(text, profile) {
+      if (profile.mode === "char_count") {
+        return Math.max(text.replace(/\s/g, "").length, 1);
+      }
+      const vowels = profile.vowels || "aeiou";
+      const groupRe = new RegExp("[" + vowels.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&") + "]+", "gi");
+      const words = wordTokens(text);
+      let units = 0;
+      for (const w of words) {
+        const m = w.toLowerCase().match(groupRe);
+        units += m ? m.length : 1;
+      }
+      return Math.max(units, 1);
+    }
+
+    function duration(text, profile) {
+      const units = countUnits(text, profile);
+      const rate = profile.speaking_rate || 4.0;
+      return rate ? units / rate : 0;
+    }
+
+    function ratioFor(sourceText, targetText) {
+      const srcDur = duration(sourceText, SOURCE_PROFILE);
+      const tgtDur = duration(targetText, TARGET_PROFILE);
+      return srcDur ? tgtDur / srcDur : null;
+    }
+
+    function applyRatioStyle(row, ratio, locked) {
+      row.classList.remove("flagged", "locked-row");
+      const ratioEl = row.querySelector(".ratio-value");
+      ratioEl.classList.remove("ratio-bad", "ratio-ok");
+      if (ratio === null) { ratioEl.textContent = "—"; return; }
+      ratioEl.textContent = ratio.toFixed(2);
+      if (locked) {
+        row.classList.add("locked-row");
+        if (ratio > THRESHOLD) {
+          row.classList.add("flagged");
+          ratioEl.classList.add("ratio-bad");
+        } else {
+          ratioEl.classList.add("ratio-ok");
+        }
+      }
+    }
+
+    function recompute(id) {
+      const row = document.getElementById("row-" + id);
+      const sourceText = row.querySelector(".source-cell").dataset.source;
+      const targetText = row.querySelector(".target-edit").value;
+      const locked = row.dataset.locked === "true";
+      const ratio = ratioFor(sourceText, targetText);
+      applyRatioStyle(row, ratio, locked);
+    }
+
+    // initial pass so locked styling matches server-rendered locked state
+    document.querySelectorAll("#grid-table tbody tr").forEach(row => recompute(row.dataset.id));
+
+    let saveTimers = {};
+    function onTargetInput(el) {
+      const id = el.dataset.id;
+      recompute(id);
+      const stateEl = document.getElementById("save-state-" + id);
+      stateEl.textContent = "editing...";
+      clearTimeout(saveTimers[id]);
+      saveTimers[id] = setTimeout(() => saveSegment(id, { target: el.value }, stateEl), 600);
+    }
+
+    function onLockedChange(el) {
+      const id = el.dataset.id;
+      const row = document.getElementById("row-" + id);
+      row.dataset.locked = el.checked ? "true" : "false";
+      recompute(id);
+      saveSegment(id, { locked: el.checked }, document.getElementById("save-state-" + id));
+    }
+
+    function saveSegment(id, patch, stateEl) {
+      fetch(`/grid/${JOB_ID}/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ id: id }, patch)),
+      }).then(r => r.ok ? r.json() : Promise.reject(r))
+        .then(() => { if (stateEl) { stateEl.textContent = "saved"; setTimeout(() => stateEl.textContent = "", 1200); } })
+        .catch(() => { if (stateEl) stateEl.textContent = "save failed"; });
+    }
+
+    function setRangeLocked(value) {
+      const from = document.getElementById("range-from").value.trim();
+      const to = document.getElementById("range-to").value.trim();
+      if (!from || !to) return;
+      const fromN = parseInt(from, 10), toN = parseInt(to, 10);
+      document.querySelectorAll(".locked-box").forEach(box => {
+        const idN = parseInt(box.dataset.id, 10);
+        if (!isNaN(idN) && idN >= fromN && idN <= toN) {
+          box.checked = value;
+          onLockedChange(box);
+        }
+      });
+    }
+
+    function suggestShorter(id) {
+      const row = document.getElementById("row-" + id);
+      const textarea = row.querySelector(".target-edit");
+      const stateEl = document.getElementById("save-state-" + id);
+      stateEl.textContent = "asking Claude...";
+      fetch(`/grid/${JOB_ID}/suggest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id }),
+      }).then(r => r.json()).then(data => {
+        if (data.error) { stateEl.textContent = data.error; return; }
+        textarea.value = data.suggestion;
+        recompute(id);
+        stateEl.textContent = "suggestion applied";
+        setTimeout(() => stateEl.textContent = "", 1500);
+      }).catch(() => { stateEl.textContent = "request failed"; });
+    }
+
+    function runQaCheck() {
+      const btn = document.getElementById("qa-check-btn");
+      btn.disabled = true;
+      btn.textContent = "Running QA check...";
+      fetch(`/grid/${JOB_ID}/qa_check`, { method: "POST" })
+        .then(r => r.json())
+        .then(data => {
+          btn.disabled = false;
+          btn.textContent = "Run QA check";
+          if (data.error) { alert(data.error); return; }
+          Object.entries(data.notes).forEach(([id, note]) => {
+            const wrap = document.getElementById("qa-" + id);
+            if (wrap) wrap.innerHTML = `<div class="qa-note"></div>`;
+            if (wrap) wrap.querySelector(".qa-note").textContent = note;
+          });
+          if (Object.keys(data.notes).length === 0) {
+            alert("QA check complete — no issues flagged.");
+          }
+        })
+        .catch(() => { btn.disabled = false; btn.textContent = "Run QA check"; });
+    }
+  </script>
+</body>
+</html>

@@ -5,11 +5,12 @@ import os
 import tempfile
 import uuid
 
-from flask import Flask, request, redirect, url_for, render_template, send_file, abort
+from flask import Flask, request, redirect, url_for, render_template, send_file, abort, jsonify
 
-from parser_lib.bilingual_parser import parse_file, ParseError
+from parser_lib.bilingual_parser import parse_file_full, ParseError
 from parser_lib.duration import list_languages, compare_segment, LANG_PROFILES
-from parser_lib import claude_helper
+from parser_lib.rtf_table_parser import patch_cells
+from parser_lib import claude_helper, qa_rules
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB uploads
@@ -18,13 +19,20 @@ JOBS_DIR = os.path.join(tempfile.gettempdir(), "loc_timing_check_jobs")
 os.makedirs(JOBS_DIR, exist_ok=True)
 
 
-def _job_path(job_id):
-    safe = "".join(c for c in job_id if c.isalnum() or c == "-")
-    return os.path.join(JOBS_DIR, f"{safe}.json")
+def _safe_id(job_id):
+    return "".join(c for c in job_id if c.isalnum() or c == "-")
+
+
+def _job_json_path(job_id):
+    return os.path.join(JOBS_DIR, f"{_safe_id(job_id)}.json")
+
+
+def _job_raw_path(job_id):
+    return os.path.join(JOBS_DIR, f"{_safe_id(job_id)}.original_rtf")
 
 
 def _load_job(job_id):
-    path = _job_path(job_id)
+    path = _job_json_path(job_id)
     if not os.path.exists(path):
         abort(404)
     with open(path, encoding="utf-8") as f:
@@ -32,7 +40,7 @@ def _load_job(job_id):
 
 
 def _save_job(job_id, data):
-    with open(_job_path(job_id), "w", encoding="utf-8") as f:
+    with open(_job_json_path(job_id), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
@@ -46,6 +54,8 @@ def upload():
     file = request.files.get("bilingual_file")
     target_lang = request.form.get("target_lang")
     threshold = request.form.get("threshold", "1.10")
+    rules_file = request.files.get("rules_file")
+    rules_text = request.form.get("rules_text", "").strip()
 
     if not file or file.filename == "":
         return render_template("upload.html", languages=list_languages(), error="Please choose a file.")
@@ -56,12 +66,20 @@ def upload():
     except ValueError:
         threshold = 1.10
 
+    if rules_file and rules_file.filename:
+        raw = rules_file.read()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("latin1", errors="replace")
+        rules_text = qa_rules.extract_text(text) if rules_file.filename.lower().endswith((".html", ".htm")) else text
+
     ext = os.path.splitext(file.filename)[1].lower()
     tmp_path = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4().hex}{ext}")
     file.save(tmp_path)
 
     try:
-        segments = parse_file(tmp_path)
+        parsed = parse_file_full(tmp_path)
     except ParseError as e:
         return render_template("upload.html", languages=list_languages(), error=str(e))
     finally:
@@ -69,113 +87,187 @@ def upload():
             os.remove(tmp_path)
 
     job_id = uuid.uuid4().hex
+
+    if parsed["raw_bytes"] is not None:
+        with open(_job_raw_path(job_id), "wb") as f:
+            f.write(parsed["raw_bytes"])
+
+    segments = []
+    for seg in parsed["segments"]:
+        segments.append(
+            {
+                "id": seg["id"],
+                "source": seg["source"],
+                "original_target": seg["target"],
+                "target": seg["target"],  # editable, starts as original
+                "comment": seg["comment"],
+                "locked": False,
+                "suggested": False,
+            }
+        )
+
     job = {
         "job_id": job_id,
+        "filename": file.filename,
+        "ext": parsed["ext"],
         "source_lang": "en",
         "target_lang": target_lang,
         "threshold": threshold,
         "segments": segments,
-        "locked_ids": [],
-        "results": None,
+        "row_spans": parsed["row_spans"],
+        "source_row_indices": parsed["source_row_indices"],
+        "target_col": parsed["target_col"],
+        "comment_col": parsed["comment_col"],
+        "rules_text": rules_text,
+        "qa_checked": False,
     }
     _save_job(job_id, job)
-    return redirect(url_for("review", job_id=job_id))
+    return redirect(url_for("grid", job_id=job_id))
 
 
-@app.route("/review/<job_id>", methods=["GET"])
-def review(job_id):
+@app.route("/grid/<job_id>", methods=["GET"])
+def grid(job_id):
     job = _load_job(job_id)
-    return render_template("review.html", job=job)
-
-
-@app.route("/review/<job_id>", methods=["POST"])
-def review_submit(job_id):
-    job = _load_job(job_id)
-    locked_ids = request.form.getlist("locked")
-    job["locked_ids"] = locked_ids
-    _save_job(job_id, job)
-    return redirect(url_for("analyze", job_id=job_id))
-
-
-@app.route("/analyze/<job_id>", methods=["GET"])
-def analyze(job_id):
-    job = _load_job(job_id)
-    source_lang = job["source_lang"]
-    target_lang = job["target_lang"]
-    threshold = job["threshold"]
-    locked_ids = set(job["locked_ids"])
-    source_lang_name = LANG_PROFILES[source_lang]["name"]
-    target_lang_name = LANG_PROFILES[target_lang]["name"]
-
-    results = []
+    source_profile = LANG_PROFILES["en"]
+    target_profile = LANG_PROFILES[job["target_lang"]]
     for seg in job["segments"]:
-        is_locked = seg["id"] in locked_ids
-        cmp = compare_segment(seg["source"], source_lang, seg["target"], target_lang)
-        flagged = bool(is_locked and cmp["ratio"] is not None and cmp["ratio"] > threshold)
-        suggestions = []
-        if flagged and claude_helper.is_available():
-            suggestions = claude_helper.suggest_alternatives(
-                seg["source"], source_lang_name, seg["target"], target_lang_name, cmp["ratio"]
-            )
-        results.append(
-            {
-                "id": seg["id"],
-                "source": seg["source"],
-                "target": seg["target"],
-                "locked": is_locked,
-                "flagged": flagged,
-                "ratio": cmp["ratio"],
-                "suggestions": suggestions,
-            }
-        )
-
-    job["results"] = results
-    _save_job(job_id, job)
-    return redirect(url_for("results", job_id=job_id))
-
-
-@app.route("/results/<job_id>", methods=["GET"])
-def results(job_id):
-    job = _load_job(job_id)
-    if job["results"] is None:
-        return redirect(url_for("review", job_id=job_id))
-    flagged_count = sum(1 for r in job["results"] if r["flagged"])
+        seg["_ratio"] = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])["ratio"]
     return render_template(
-        "results.html",
+        "grid.html",
         job=job,
-        flagged_count=flagged_count,
+        source_profile=source_profile,
+        target_profile=target_profile,
         claude_available=claude_helper.is_available(),
+        has_rules=bool(job.get("rules_text")),
     )
 
 
-@app.route("/export/<job_id>.csv", methods=["GET"])
-def export_csv(job_id):
+@app.route("/grid/<job_id>/save", methods=["POST"])
+def save_segment(job_id):
     job = _load_job(job_id)
-    if job["results"] is None:
+    data = request.get_json(force=True)
+    seg_id = str(data.get("id"))
+    for seg in job["segments"]:
+        if seg["id"] == seg_id:
+            if "target" in data:
+                seg["target"] = data["target"]
+            if "locked" in data:
+                seg["locked"] = bool(data["locked"])
+            break
+    else:
+        abort(404)
+    _save_job(job_id, job)
+    return jsonify({"ok": True})
+
+
+@app.route("/grid/<job_id>/suggest", methods=["POST"])
+def suggest(job_id):
+    job = _load_job(job_id)
+    data = request.get_json(force=True)
+    seg_id = str(data.get("id"))
+    seg = next((s for s in job["segments"] if s["id"] == seg_id), None)
+    if seg is None:
         abort(404)
 
+    if not claude_helper.is_available():
+        return jsonify({"error": "ANTHROPIC_API_KEY is not configured on this server."}), 400
+
+    source_lang_name = LANG_PROFILES["en"]["name"]
+    target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
+    cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
+    suggestions = claude_helper.suggest_alternatives(
+        seg["source"], source_lang_name, seg["target"], target_lang_name, cmp["ratio"], n=1
+    )
+    if not suggestions:
+        return jsonify({"error": "No suggestion was returned."}), 500
+
+    seg["target"] = suggestions[0]
+    seg["suggested"] = True
+    _save_job(job_id, job)
+    return jsonify({"suggestion": suggestions[0]})
+
+
+@app.route("/grid/<job_id>/qa_check", methods=["POST"])
+def qa_check(job_id):
+    job = _load_job(job_id)
+    if not job.get("rules_text"):
+        return jsonify({"error": "No project style guide / rules were provided for this upload."}), 400
+    if not claude_helper.is_available():
+        return jsonify({"error": "ANTHROPIC_API_KEY is not configured on this server."}), 400
+
+    target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
+    notes_by_id = qa_rules.check_segments(job["segments"], job["rules_text"], target_lang_name)
+
+    for seg in job["segments"]:
+        note = notes_by_id.get(seg["id"])
+        if note:
+            seg["qa_note"] = note
+
+    job["qa_checked"] = True
+    _save_job(job_id, job)
+    return jsonify({"notes": notes_by_id})
+
+
+@app.route("/grid/<job_id>/export.csv", methods=["GET"])
+def export_csv(job_id):
+    job = _load_job(job_id)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["ID", "Source", "Target", "Locked", "Flagged", "Duration Ratio", "Suggested Alternatives"])
-    for r in job["results"]:
+    writer.writerow(["ID", "Source", "Target", "Locked", "Ratio", "QA note"])
+    for seg in job["segments"]:
+        cmp = compare_segment(seg["source"], "en", seg["target"], job["target_lang"])
         writer.writerow(
             [
-                r["id"],
-                r["source"],
-                r["target"],
-                "yes" if r["locked"] else "",
-                "yes" if r["flagged"] else "",
-                r["ratio"],
-                " | ".join(r["suggestions"]),
+                seg["id"],
+                seg["source"],
+                seg["target"],
+                "yes" if seg["locked"] else "",
+                cmp["ratio"],
+                seg.get("qa_note", ""),
             ]
         )
     buf.seek(0)
     mem = io.BytesIO(buf.getvalue().encode("utf-8-sig"))
+    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name=f"timing_check_{job_id[:8]}.csv")
+
+
+@app.route("/grid/<job_id>/export.rtf", methods=["GET"])
+def export_rtf(job_id):
+    job = _load_job(job_id)
+    if job["ext"] != ".rtf":
+        abort(400, "Round-trip export is only available for .rtf uploads.")
+
+    raw_path = _job_raw_path(job_id)
+    if not os.path.exists(raw_path):
+        abort(404)
+    with open(raw_path, "rb") as f:
+        raw_bytes = f.read()
+
+    row_spans = job["row_spans"]
+    source_row_indices = job["source_row_indices"]
+    target_col = job["target_col"]
+    comment_col = job["comment_col"]
+
+    edits = {}
+    for seg, row_idx in zip(job["segments"], source_row_indices):
+        if seg["target"] != seg["original_target"]:
+            edits[(row_idx, target_col)] = ("replace", seg["target"])
+        qa_note = seg.get("qa_note")
+        if qa_note:
+            edits[(row_idx, comment_col)] = ("append", qa_note)
+
+    if not edits:
+        patched = raw_bytes
+    else:
+        patched = patch_cells(raw_bytes, row_spans, edits)
+
+    mem = io.BytesIO(patched)
+    base = os.path.splitext(job.get("filename") or "export")[0]
     return send_file(
         mem,
-        mimetype="text/csv",
+        mimetype="application/rtf",
         as_attachment=True,
-        download_name=f"timing_check_{job_id[:8]}.csv",
+        download_name=f"{base}_edited.rtf",
     )
 
 
