@@ -41,7 +41,7 @@ def _require_auth():
         return Response(
             "Authentication required.",
             401,
-            {"WWW-Authenticate": 'Basic realm="Localization Timing Check"'},
+            {"WWW-Authenticate": 'Basic realm="Dub Timing Check"'},
         )
 
 

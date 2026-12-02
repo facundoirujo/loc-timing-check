@@ -1,4 +1,4 @@
-# Localization Timing Check
+# Dub Timing Check
 
 A small QA tool that flags translated segments likely to run too long to
 speak when dubbed over a **locked** (fixed-duration) video shot — the
