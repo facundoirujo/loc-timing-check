@@ -6,6 +6,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  {% include "_topbar.html" %}
+  <div class="container">
   <h1>Dub Timing Check</h1>
   <p class="subtitle">
     {{ job.segments|length }} segments &middot; English &rarr; {{ target_profile.name }} &middot;
@@ -305,5 +307,6 @@
         .catch(() => { btn.disabled = false; btn.textContent = "Run QA check"; });
     }
   </script>
+  </div>
 </body>
 </html>

@@ -6,6 +6,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  {% include "_topbar.html" %}
+  <div class="container">
   <h1>Dub Timing Check</h1>
   <p class="subtitle">Catch source/target duration mismatches before they turn into rushed-sounding dubs on locked video shots.</p>
 
@@ -45,5 +47,6 @@
 
     <button type="submit">Upload &amp; continue</button>
   </form>
+  </div>
 </body>
 </html>
