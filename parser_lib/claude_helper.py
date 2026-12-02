@@ -29,36 +29,62 @@ class SuggestionError(Exception):
     pass
 
 
-_PROMPT_TEMPLATE = """You are helping a localization team fix a dubbing/TTS timing problem.
-The source line below has to be dubbed into {target_lang_name}, but the existing
-translation runs noticeably longer to speak than the source, and the video clip
-it's dubbed over has a fixed duration (a locked talking-head shot), so the
-dub cannot simply run long.
-
-Source ({source_lang_name}): {source_text}
-Current translation ({target_lang_name}), estimated {ratio}x the speaking duration of the source: {target_text}
-
-Propose {n} alternative {target_lang_name} translations that:
+_INSTRUCTIONS = """Propose {n} alternative {target_lang_name} translations of the CURRENT segment that:
 - preserve the meaning and register of the source as closely as possible
 - are noticeably shorter to speak (fewer syllables / more compact phrasing)
 - still sound natural and idiomatic, not telegraphic or robotic
+- stay consistent with the surrounding segments above/below: keep the same referring \
+expressions (pronouns, repeated names/terms) rather than introducing a different word \
+for something already established, and don't break a cross-sentence reference (e.g. \
+an anaphoric "it"/"this" pointing back, or a term the next segment is about to refer \
+back to) -- the surrounding segments are context only; do not rewrite them
 
-Respond with ONLY a JSON array of {n} strings (the alternative translations), no other text.
+Respond with ONLY a JSON array of {n} strings (the alternative translations for the \
+CURRENT segment only), no other text.
 """
 
 
-def suggest_alternatives(source_text, source_lang_name, target_text, target_lang_name, ratio, n=3):
+def _format_context_segment(source_text, target_text, source_lang_name, target_lang_name):
+    return f"{source_lang_name}: {source_text}\n{target_lang_name}: {target_text}"
+
+
+def suggest_alternatives(
+    source_text, source_lang_name, target_text, target_lang_name, ratio, n=3,
+    context_before=None, context_after=None,
+):
     if not _client:
         return []
 
-    prompt = _PROMPT_TEMPLATE.format(
-        source_lang_name=source_lang_name,
-        target_lang_name=target_lang_name,
-        source_text=source_text,
-        target_text=target_text,
-        ratio=ratio,
-        n=n,
+    parts = ["You are helping a localization team fix a dubbing/TTS timing problem.",
+             "The CURRENT segment below has to be dubbed into " + target_lang_name + ", but the "
+             "existing translation runs noticeably longer to speak than the source, and the video "
+             "clip it's dubbed over has a fixed duration (a locked talking-head shot), so the dub "
+             "cannot simply run long.", ""]
+
+    if context_before:
+        parts.append("=== PRECEDING SEGMENTS (context only -- do not rewrite these) ===")
+        for s, t in context_before:
+            parts.append(_format_context_segment(s, t, source_lang_name, target_lang_name))
+            parts.append("")
+        parts.append("=== END PRECEDING ===\n")
+
+    parts.append("=== CURRENT SEGMENT (the one to shorten) ===")
+    parts.append(f"{source_lang_name}: {source_text}")
+    parts.append(
+        f"{target_lang_name} (current translation, estimated {ratio}x the speaking "
+        f"duration of the source): {target_text}"
     )
+    parts.append("=== END CURRENT SEGMENT ===\n")
+
+    if context_after:
+        parts.append("=== FOLLOWING SEGMENTS (context only -- do not rewrite these) ===")
+        for s, t in context_after:
+            parts.append(_format_context_segment(s, t, source_lang_name, target_lang_name))
+            parts.append("")
+        parts.append("=== END FOLLOWING ===\n")
+
+    parts.append(_INSTRUCTIONS.format(n=n, target_lang_name=target_lang_name))
+    prompt = "\n".join(parts)
     try:
         resp = _client.messages.create(
             model=_MODEL,

@@ -307,14 +307,23 @@ def save_segment(job_id):
     return jsonify({"ok": True})
 
 
+# How many neighboring segments (each side) to show Claude as context when
+# shortening one segment -- enough to resolve most anaphora/cataphora and
+# repeated-term consistency without ballooning the prompt.
+_CONTEXT_BEFORE = 3
+_CONTEXT_AFTER = 2
+
+
 @app.route("/grid/<job_id>/suggest", methods=["POST"])
 def suggest(job_id):
     job = _load_job(job_id)
     data = request.get_json(force=True)
     seg_id = str(data.get("id"))
-    seg = next((s for s in job["segments"] if s["id"] == seg_id), None)
-    if seg is None:
+    segments = job["segments"]
+    idx = next((i for i, s in enumerate(segments) if s["id"] == seg_id), None)
+    if idx is None:
         abort(404)
+    seg = segments[idx]
 
     if not claude_helper.is_available():
         return jsonify({"error": "ANTHROPIC_API_KEY is not configured on this server."}), 400
@@ -322,9 +331,16 @@ def suggest(job_id):
     source_lang_name = LANG_PROFILES["en"]["name"]
     target_lang_name = LANG_PROFILES[job["target_lang"]]["name"]
     ratio = _timing_info(seg, job["target_lang"])["ratio"]
+    context_before = [
+        (s["source"], s["target"]) for s in segments[max(idx - _CONTEXT_BEFORE, 0):idx]
+    ]
+    context_after = [
+        (s["source"], s["target"]) for s in segments[idx + 1:idx + 1 + _CONTEXT_AFTER]
+    ]
     try:
         suggestions = claude_helper.suggest_alternatives(
-            seg["source"], source_lang_name, seg["target"], target_lang_name, ratio, n=1
+            seg["source"], source_lang_name, seg["target"], target_lang_name, ratio, n=1,
+            context_before=context_before, context_after=context_after,
         )
     except claude_helper.SuggestionError as e:
         # Important: do NOT touch seg["target"] or save the job here -- a
