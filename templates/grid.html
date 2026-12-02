@@ -22,6 +22,11 @@
     <input type="text" id="range-to" placeholder="to ID">
     <button type="button" class="btn-small" onclick="setRangeLocked(true)">Mark locked</button>
     <button type="button" class="btn-small secondary" onclick="setRangeLocked(false)">Clear</button>
+    <span class="sep">&middot;</span>
+    <span>Flag threshold:</span>
+    <input type="number" id="threshold-input" value="{{ job.threshold }}" min="0.01" step="0.01" style="width:4.5rem">
+    <button type="button" class="btn-small secondary" onclick="applyThreshold()">Apply</button>
+    <span id="threshold-state" class="save-state"></span>
     <span style="flex:1"></span>
     {% if has_rules %}
       <button type="button" id="qa-check-btn" onclick="runQaCheck()">Run QA check</button>
@@ -37,6 +42,13 @@
   {% if not claude_available %}
     <p class="muted">ANTHROPIC_API_KEY is not configured on this server &mdash; AI suggestions and QA checks are disabled, but editing and timing feedback work as normal.</p>
   {% endif %}
+
+  <p class="subtitle" id="aggregate-bar">
+    <strong>Locked segments:</strong> <span id="agg-count">0</span> &middot;
+    <strong>Aggregate ratio</strong>
+    <span class="muted">(total target speaking time &divide; total available source time, across all locked segments &mdash; a truer read of overall pacing than any single row, since a slightly-over segment next to a slightly-under one can still average out fine)</span>:
+    <code class="ratio-value" id="agg-ratio">&mdash;</code>
+  </p>
 
   <table id="grid-table">
     <thead>
@@ -82,7 +94,7 @@
   <script>
     const SOURCE_PROFILE = {{ source_profile|tojson }};
     const TARGET_PROFILE = {{ target_profile|tojson }};
-    const THRESHOLD = {{ job.threshold }};
+    let THRESHOLD = {{ job.threshold }};
     const JOB_ID = {{ job.job_id|tojson }};
 
     function wordTokens(text) {
@@ -110,7 +122,7 @@
       return rate ? units / rate : 0;
     }
 
-    function ratioFor(sourceText, targetText, leadIn, realDuration) {
+    function durationsFor(sourceText, targetText, leadIn, realDuration) {
       // realDuration (from aligned captions) is ground truth for this
       // segment's source -- use it instead of the syllable estimate
       // whenever it's available.
@@ -119,7 +131,7 @@
         : duration(sourceText, SOURCE_PROFILE);
       const srcDur = Math.max(baseSrcDur - (leadIn || 0), 0.01);
       const tgtDur = duration(targetText, TARGET_PROFILE);
-      return srcDur ? tgtDur / srcDur : null;
+      return { srcDur, tgtDur };
     }
 
     function applyRatioStyle(row, ratio, locked) {
@@ -147,8 +159,35 @@
       const targetText = row.querySelector(".target-edit").value;
       const leadIn = parseFloat(row.querySelector(".lead-in-input").value) || 0;
       const locked = row.dataset.locked === "true";
-      const ratio = ratioFor(sourceText, targetText, leadIn, realDuration);
+      const { srcDur, tgtDur } = durationsFor(sourceText, targetText, leadIn, realDuration);
+      row.dataset.srcDur = srcDur;
+      row.dataset.tgtDur = tgtDur;
+      const ratio = srcDur ? tgtDur / srcDur : null;
       applyRatioStyle(row, ratio, locked);
+      updateAggregate();
+    }
+
+    function updateAggregate() {
+      let totalSrc = 0, totalTgt = 0, count = 0;
+      document.querySelectorAll('#grid-table tbody tr[data-locked="true"]').forEach(row => {
+        const srcDur = parseFloat(row.dataset.srcDur);
+        const tgtDur = parseFloat(row.dataset.tgtDur);
+        if (!isNaN(srcDur) && !isNaN(tgtDur)) {
+          totalSrc += srcDur;
+          totalTgt += tgtDur;
+          count += 1;
+        }
+      });
+      document.getElementById("agg-count").textContent = count;
+      const aggEl = document.getElementById("agg-ratio");
+      aggEl.classList.remove("ratio-bad", "ratio-ok");
+      if (count === 0 || totalSrc === 0) {
+        aggEl.textContent = "—";
+        return;
+      }
+      const aggRatio = totalTgt / totalSrc;
+      aggEl.textContent = aggRatio.toFixed(3);
+      aggEl.classList.add(aggRatio > THRESHOLD ? "ratio-bad" : "ratio-ok");
     }
 
     // initial pass so locked styling matches server-rendered locked state
@@ -188,6 +227,28 @@
       }).then(r => r.ok ? r.json() : Promise.reject(r))
         .then(() => { if (stateEl) { stateEl.textContent = "saved"; setTimeout(() => stateEl.textContent = "", 1200); } })
         .catch(() => { if (stateEl) stateEl.textContent = "save failed"; });
+    }
+
+    function applyThreshold() {
+      const input = document.getElementById("threshold-input");
+      const stateEl = document.getElementById("threshold-state");
+      const value = parseFloat(input.value);
+      if (isNaN(value) || value <= 0) {
+        stateEl.textContent = "enter a number > 0";
+        return;
+      }
+      fetch(`/grid/${JOB_ID}/set_threshold`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threshold: value }),
+      }).then(r => r.ok ? r.json() : Promise.reject(r))
+        .then(() => {
+          THRESHOLD = value;
+          document.querySelectorAll("#grid-table tbody tr").forEach(row => recompute(row.dataset.id));
+          stateEl.textContent = "applied";
+          setTimeout(() => stateEl.textContent = "", 1200);
+        })
+        .catch(() => { stateEl.textContent = "failed to save"; });
     }
 
     function setRangeLocked(value) {

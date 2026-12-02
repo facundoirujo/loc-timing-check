@@ -269,6 +269,21 @@ def grid(job_id):
     )
 
 
+@app.route("/grid/<job_id>/set_threshold", methods=["POST"])
+def set_threshold(job_id):
+    job = _load_job(job_id)
+    data = request.get_json(force=True)
+    try:
+        threshold = float(data.get("threshold"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Threshold must be a number."}), 400
+    if threshold <= 0:
+        return jsonify({"error": "Threshold must be greater than zero."}), 400
+    job["threshold"] = threshold
+    _save_job(job_id, job)
+    return jsonify({"ok": True, "threshold": threshold})
+
+
 @app.route("/grid/<job_id>/save", methods=["POST"])
 def save_segment(job_id):
     job = _load_job(job_id)
