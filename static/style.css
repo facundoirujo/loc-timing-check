@@ -13,11 +13,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0.85rem 2rem;
+  padding: 0.7rem 2rem;
 }
-.topbar .wordmark { color: #fff; text-align: right; line-height: 1.15; }
-.topbar .wordmark-brand { font-size: 1.4rem; font-weight: 800; letter-spacing: 0.02em; }
-.topbar .wordmark-tagline { font-size: 0.6rem; font-weight: 600; letter-spacing: 0.3em; }
+.topbar .wordmark-logo { height: 42px; display: block; }
 h1 { font-size: 1.4rem; }
 p.subtitle { color: #555; margin-top: -0.5rem; }
 label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
